@@ -12,7 +12,7 @@ before a token is requested.
 
 | `cluster` | API | Audience | Runner | Owner |
 |-----------|-----|----------|--------|-------|
-| `integrosa-platform` (default) | `https://194.163.128.14:6443` | `integrosa-platform` | the organization's self-hosted runners (group `integrosa-ci`) when the variable `CI_RUNNER` is `integrosa-ci` (the organization's, or the calling repository's, which overrides it; integrosa_platform ADR 0063), else `ubuntu-latest` | `integrosa_platform` |
+| `integrosa-platform` (default) | `https://80.47.6.132:6443` | `integrosa-platform` | the organization's self-hosted runners (group `integrosa-ci`) when the variable `CI_RUNNER` is `integrosa-ci` (the organization's, or the calling repository's, which overrides it; integrosa_platform ADR 0063), else `ubuntu-latest` | `integrosa_platform` |
 | `b3net-prod` | `https://5.9.48.90:6443` | `b3net-prod` | the same as `integrosa-platform` (b3net-bare-metal-iac ADR 0018) | `b3net-bare-metal-iac` (ADR 0013, 0017, 0018) |
 
 The workflow `Cross-audience` sends a real token minted for one cluster's audience to the other cluster's

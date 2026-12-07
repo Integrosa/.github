@@ -155,7 +155,7 @@ expect_fp() { # expect_fp <name> <sha256 of each certificate, one per line>
   if [ "$SEL_FP" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: '$SEL_FP'"; fail=1; fi
 }
 select_cluster 0 "cluster integrosa-platform" integrosa-platform
-expect_env "integrosa-platform values" "API_SERVER=https://194.163.128.14:6443
+expect_env "integrosa-platform values" "API_SERVER=https://80.47.6.132:6443
 API_CA_FILE=<tmp>/api-ca.pem"
 # The whole chain (server, intermediate, root), as integrosa_platform docs/runbooks/host.md requires it pinned.
 expect_fp "integrosa-platform CA chain" "4C:F3:3A:BB:A1:F3:14:66:ED:0E:7B:D4:5D:7C:72:C6:F3:7F:12:27:AA:8A:58:98:73:04:AC:7F:20:C1:FB:1F
