@@ -157,10 +157,9 @@ expect_fp() { # expect_fp <name> <sha256 of each certificate, one per line>
 select_cluster 0 "cluster integrosa-platform" integrosa-platform
 expect_env "integrosa-platform values" "API_SERVER=https://80.47.6.132:6443
 API_CA_FILE=<tmp>/api-ca.pem"
-# The whole chain (server, intermediate, root), as integrosa_platform docs/runbooks/host.md requires it pinned.
-expect_fp "integrosa-platform CA chain" "4C:F3:3A:BB:A1:F3:14:66:ED:0E:7B:D4:5D:7C:72:C6:F3:7F:12:27:AA:8A:58:98:73:04:AC:7F:20:C1:FB:1F
-AB:CC:D4:A2:E2:5C:05:38:0C:70:5A:B7:4A:6A:65:A0:C3:2E:01:4D:4B:DC:94:9D:CC:53:40:93:AE:0A:A5:35
-C7:C5:A5:94:E7:C6:AF:D2:E6:33:8F:25:6F:1D:F7:6E:8A:24:AC:C4:7A:AE:3F:22:82:B5:03:40:BA:6F:3C:51"
+# The whole server-ca.crt, as integrosa_platform docs/runbooks/host.md requires it pinned: one self-signed
+# certificate on the mevspace node (the old node held a chain of three after its CA rotation).
+expect_fp "integrosa-platform CA" 79:91:E0:FC:BB:C9:2B:87:62:E9:4A:29:5B:D1:D4:8A:B4:7A:E5:C0:09:36:84:AD:4B:14:79:E5:41:57:9E:68
 select_cluster 0 "cluster b3net-prod" b3net-prod
 expect_env "b3net-prod values" "API_SERVER=https://5.9.48.90:6443
 API_CA_FILE=<tmp>/api-ca.pem"
