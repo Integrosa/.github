@@ -220,7 +220,7 @@ jobs:
             printf '%s\n' --set-string "appVersion=$APP_VERSION" >> "$RUNNER_TEMP/set-args"
           fi
 
-      - name: Install Helm v4.3.0 and kubectl v1.36.5 (pinned checksums)
+      - name: Install Helm v4.3.0 and kubectl v1.37.3 (pinned checksums)
         run: |
           set -euo pipefail
           # sha256 from the v4.3.0 release notes on GitHub and get.helm.sh (2026-10-07).
@@ -229,10 +229,11 @@ jobs:
           tar -xzf "$RUNNER_TEMP/helm.tgz" -C "$RUNNER_TEMP" linux-amd64/helm
           sudo install "$RUNNER_TEMP/linux-amd64/helm" /usr/local/bin/helm
           helm version
-          # kubectl v1.36.5, the cluster's minor and patch (stable-1.36, 2026-10-14); sha256 from dl.k8s.io.
+          # kubectl v1.37.3: integrosa-platform's minor and patch (stable-1.37, 2026-12-09), one minor above b3net-prod's
+          # v1.36.5, within kubectl's supported skew; sha256 from dl.k8s.io.
           # ubuntu-latest ships one, the self-hosted runner image does not (integrosa_platform ADR 0063).
-          curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.36.5/bin/linux/amd64/kubectl
-          echo "33bc88a24c3b09cf55bfd59e6ca977881b61fc3f25ab65bc80c65b430248648e  $RUNNER_TEMP/kubectl" | sha256sum -c -
+          curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.37.3/bin/linux/amd64/kubectl
+          echo "9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c  $RUNNER_TEMP/kubectl" | sha256sum -c -
           sudo install "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
           kubectl version --client
 
