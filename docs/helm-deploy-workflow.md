@@ -96,6 +96,11 @@ to send a token a cluster accepts to another host. Rotating a cluster's CA means
 | `image_digest` | one image | `""` | `sha256:...`, the build's `docker_image_digest` output |
 | `images` | several images | `""` | JSON `{"<name>": {"repository": "...", "digest": "sha256:..."}}`, 1-10 entries, name `^[a-z][a-zA-Z0-9]{0,30}$`; instead of `image_repository`/`image_digest`, never both |
 | `timeout` | no | `5m` | Helm `--timeout`, `1m`-`10m`; it applies to each hook and to the wait separately, in the upgrade and again in a rollback |
+| `runner` | no | `integrosa-ci` | Label inside the runner group `integrosa-ci`: `integrosa-ci` or `integrosa-ci-small` (the small runners, so a deploy does not queue behind tests); used only while `CI_RUNNER` is `integrosa-ci`, any other value fails before a token is requested |
+
+Output `deployed_sha`: the commit the release runs when the job ends. It is the caller's own commit after a deploy
+or a re-run of it, and the newer one when a newer commit was deployed first, a green job that deployed nothing. A
+caller that records "this commit is deployed" compares it with its own SHA. Empty when the job failed.
 
 With one image the chart must read `image.repository` and `image.digest` (the workflow sets both
 with `--set-string`) and reference the image as `repository@digest`.

@@ -27,7 +27,7 @@ run() { # run <expect 0|1> <name>; inputs in IMAGES IMAGE_REPOSITORY IMAGE_DIGES
   if [ -n "${PARENT_LINK:-}" ]; then mkdir -p "$tmp/real"; mv "$tmp/chart" "$tmp/real/chart"; ln -s real "$tmp/deploy"; fi
   ( cd "$tmp" && RUNNER_TEMP="$tmp" NAMESPACE="${NS:-b3net-staging}" RELEASE="${REL:-medusa}" CHART_PATH="${CP:-chart}" \
       IMAGES="${IMAGES:-}" IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-}" IMAGE_DIGEST="${IMAGE_DIGEST:-}" TIMEOUT="${TIMEOUT:-5m}" \
-      VALUES_FILE="${VF:-}" APP_VERSION="${AV:-}" \
+      VALUES_FILE="${VF:-}" APP_VERSION="${AV:-}" RUNNER_LABEL="${RN-integrosa-ci}" \
       bash -c "$script" >/dev/null 2>"$tmp/stderr" ); rc=$?
   ERR=$(cat "$tmp/stderr" 2>/dev/null)
   if { [ "$1" = 0 ] && [ "$rc" = 0 ]; } || { [ "$1" = 1 ] && [ "$rc" != 0 ]; }; then echo "ok   $2"; else echo "FAIL $2 (exit $rc)"; fail=1; fi
@@ -184,15 +184,52 @@ IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=1.4.0 run 1 "app_version withou
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV='v1.4.0,image.digest=x' run 1 "app_version with a comma"
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=$'v1.4.0\n--set\nx=y' run 1 "app_version with a newline"
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=v01.4.0 run 1 "app_version with a leading zero"
-# runs-on is an Actions expression, compared as text: the integrosa-ci group (not only its label) when CI_RUNNER
+# runner: a closed list of two labels.
+IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D RN=integrosa-ci-small run 0 "runner integrosa-ci-small"
+for r in '' integrosa-ci-vps integrosa-ci-small-2 ubuntu-latest $'integrosa-ci\n'; do
+  IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D RN=$r run 1 "runner '$r'"
+  if grep -qF "runner must be" <<<"$ERR"; then echo "ok   runner '$r': its own message"; else echo "FAIL runner '$r' message: $ERR"; fail=1; fi
+done
+if [ "$(yq '.on.workflow_call.inputs.runner.default' "$wf")" = integrosa-ci ]; then echo "ok   runner defaults to integrosa-ci"; else echo "FAIL runner default"; fail=1; fi
+# runs-on is an Actions expression, compared as text: the integrosa-ci group (not only a label of it) when CI_RUNNER
 # is exactly integrosa-ci, else ubuntu-latest. Both clusters accept tokens from the organisation's self-hosted
 # runners (integrosa_platform ADR 0063, b3net-bare-metal-iac ADR 0018).
 want_runs_on=$(cat <<'EOF'
-${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON('{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
+${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON(inputs.runner == 'integrosa-ci-small' && '{"group":"integrosa-ci","labels":["integrosa-ci-small"]}' || '{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
 EOF
 )
 if [ "$(yq '.jobs.deploy.runs-on' "$wf")" = "$want_runs_on" ]; then echo "ok   runs-on: the integrosa-ci group or ubuntu-latest"; else echo "FAIL runs-on is not the integrosa-ci group or ubuntu-latest"; fail=1; fi
 if [ "$(yq '.jobs.deploy.concurrency.group' "$wf")" = 'helm-deploy/${{ inputs.cluster }}/${{ inputs.namespace }}/${{ inputs.release }}' ]; then echo "ok   queue per cluster"; else echo "FAIL concurrency group without the cluster"; fail=1; fi
 if grep -qF 'audience=$CLUSTER' "$wf" && ! grep -q 'audience=integrosa-platform' "$wf"; then echo "ok   token audience from the selected cluster"; else echo "FAIL token audience is not the selected cluster's"; fail=1; fi
 if grep -qF '`b3net-prod`' docs/helm-deploy-workflow.md && grep -qF 'https://5.9.48.90:6443' docs/helm-deploy-workflow.md; then echo "ok   docs list the clusters"; else echo "FAIL docs do not list the clusters"; fail=1; fi
+# deployed_sha: what the release runs when the Deploy step ends. helm and gh are stubs: the history names the last
+# deploy, the comparison answers ORDER, and a call of helm upgrade is recorded.
+dep=$(yq -e '.jobs.deploy.steps[] | select(.name == "Deploy (never an older commit than the last deploy)") | .run' "$wf") || { echo "FAIL no Deploy step"; exit 1; }
+NEW=$(printf 'b%.0s' {1..40}); OLD=$(printf 'c%.0s' {1..40})
+deploy_step() { # deploy_step <name> <last deployed sha or ""> <order> <upgrade exit code> <expected exit> <expected output> <upgraded: yes|no>
+  local tmp rc out up
+  tmp=$(mktemp -d); mkdir "$tmp/bin"; touch "$tmp/set-args" "$tmp/out"
+  cat > "$tmp/bin/helm" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = upgrade ]; then touch "$STUB/upgraded"; exit "$UPGRADE_RC"; fi
+if [ -z "$LAST" ] && [ ! -e "$STUB/upgraded" ]; then echo "Error: release: not found" >&2; exit 1; fi
+printf '[{"revision":1,"status":"deployed","description":"deploy %s"}]' "$LAST"
+EOF
+  printf '#!/usr/bin/env bash\necho "$ORDER"\n' > "$tmp/bin/gh"
+  chmod +x "$tmp/bin/helm" "$tmp/bin/gh"
+  ( PATH="$tmp/bin:$PATH" STUB="$tmp" LAST="$2" ORDER="$3" UPGRADE_RC="$4" RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/out" \
+      GITHUB_SHA="$NEW" GITHUB_REPOSITORY=x/y RELEASE=r NAMESPACE=n CHART_PATH=c TIMEOUT=5m bash -c "$dep" >/dev/null 2>&1 ); rc=$?
+  out=$(cat "$tmp/out"); up=no; [ ! -e "$tmp/upgraded" ] || up=yes
+  rm -rf "$tmp"
+  if [ "$rc" = "$5" ] && [ "$out" = "$6" ] && [ "$up" = "$7" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, output '$out', upgraded $up)"; fail=1; fi
+}
+deploy_step "first deploy" "" "" 0 0 "deployed_sha=$NEW" yes
+deploy_step "newer commit" "$OLD" ahead 0 0 "deployed_sha=$NEW" yes
+deploy_step "the same commit again" "$NEW" identical 0 0 "deployed_sha=$NEW" no
+deploy_step "older than the deployed commit" "$OLD" behind 0 0 "deployed_sha=$OLD" no
+deploy_step "diverged from the deployed commit" "$OLD" diverged 0 1 "" no
+deploy_step "failed upgrade" "$OLD" ahead 1 1 "" yes
+if [ "$(yq '.on.workflow_call.outputs.deployed_sha.value' "$wf")" = '${{ jobs.deploy.outputs.deployed_sha }}' ] \
+  && [ "$(yq '.jobs.deploy.outputs.deployed_sha' "$wf")" = '${{ steps.deploy.outputs.deployed_sha }}' ]; then
+  echo "ok   deployed_sha reaches the caller"; else echo "FAIL deployed_sha does not reach the caller"; fail=1; fi
 exit $fail

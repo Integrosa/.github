@@ -60,6 +60,15 @@ on:
         required: false
         type: string
         default: "5m"
+      runner:
+        description: "Runner label in the group integrosa-ci: integrosa-ci (default) or integrosa-ci-small, both used only while CI_RUNNER is integrosa-ci; any other value fails before a token is requested"
+        required: false
+        type: string
+        default: "integrosa-ci"
+    outputs:
+      deployed_sha:
+        description: "The commit the release runs when the job ends: the caller's own, or the newer one that was deployed before it (a green job that deployed nothing). Empty when the job failed"
+        value: ${{ jobs.deploy.outputs.deployed_sha }}
 
 jobs:
   deploy:
@@ -69,13 +78,17 @@ jobs:
     # names the runner GROUP, not only the label: a runner outside the group (another org runner, a repository
     # runner) never gets a job carrying a cluster token, even with the same label. Only that value is honoured:
     # a repository variable of the same name overrides the organisation's.
-    runs-on: ${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON('{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
+    # The input runner only picks between two labels of that same group; an unknown value runs on the default
+    # and is refused by Check inputs.
+    runs-on: ${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON(inputs.runner == 'integrosa-ci-small' && '{"group":"integrosa-ci","labels":["integrosa-ci-small"]}' || '{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
     # Helm's --timeout applies to every operation on its own: each pre/post hook and the wait
     # (pkg/action/upgrade.go, hooks.go @ v4.3.0), and a rollback repeats that (rollin.Timeout = u.Timeout).
     # One pre-upgrade and one post-upgrade hook resource, no rollback hooks: pre hook, wait, post hook and
     # the rollback's wait, at most 4 x timeout (each hook resource is waited for on its own). A job killed mid-rollback leaves the
     # release pending, so timeout is capped at 10m and the job allows 4 x 10m plus setup.
     timeout-minutes: 45
+    outputs:
+      deployed_sha: ${{ steps.deploy.outputs.deployed_sha }}
     permissions:
       id-token: write
       contents: read
@@ -97,6 +110,7 @@ jobs:
       CLUSTER: ${{ inputs.cluster }}
       VALUES_FILE: ${{ inputs.values_file }}
       APP_VERSION: ${{ inputs.app_version }}
+      RUNNER_LABEL: ${{ inputs.runner }}
       # integrosa-platform: API https://80.47.6.132:6443 (the mevspace node since the move, integrosa_platform
       # ADR 0087), audience integrosa-platform (step Select cluster); the name API_CA is the one integrosa_platform
       # docs/runbooks/host.md (CA rotation) points to. k3s server CA (CN=k3s-server-ca@1796659990, self-signed,
@@ -165,6 +179,7 @@ jobs:
           # A relative path of the caller's repo (chart_path, and values_file inside it); ".." segments are refused apart.
           path_body='[A-Za-z0-9._][A-Za-z0-9._-]*(/[A-Za-z0-9._][A-Za-z0-9._-]*)*'
           max_images=10
+          [[ "$RUNNER_LABEL" =~ ^integrosa-ci(-small)?$ ]] || { echo "runner must be integrosa-ci or integrosa-ci-small" >&2; exit 1; }
           [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] || { echo "namespace is not a DNS label" >&2; exit 1; }
           [[ "$RELEASE" =~ ^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$ ]] || { echo "release is not a valid Helm release name" >&2; exit 1; }
           [[ "$CHART_PATH" =~ ^($path_body)$ && ! "/$CHART_PATH/" =~ /\.\.?/ ]] \
@@ -305,6 +320,7 @@ jobs:
           kubectl auth whoami || echo "::warning::kubectl auth whoami failed"
 
       - name: Deploy (never an older commit than the last deploy)
+        id: deploy
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -324,6 +340,7 @@ jobs:
           fi
           if [ "$last" = "$GITHUB_SHA" ]; then
             echo "::notice::$GITHUB_SHA is already deployed (a re-run does not redeploy; see $runbook)"
+            echo "deployed_sha=$last" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ -n "$last" ]; then
@@ -331,7 +348,10 @@ jobs:
               || { echo "::error::cannot compare the deployed $last with $GITHUB_SHA: $runbook"; exit 1; }
             case "$order" in
               ahead) ;;
-              behind) echo "::warning::$GITHUB_SHA is older than the deployed $last: not deploying"; exit 0 ;;
+              behind)
+                echo "::warning::$GITHUB_SHA is older than the deployed $last: not deploying"
+                echo "deployed_sha=$last" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
               *) echo "::error::$GITHUB_SHA and the deployed $last are $order: $runbook"; exit 1 ;;
             esac
           fi
@@ -341,4 +361,5 @@ jobs:
             "${set_args[@]}" \
             --description "deploy $GITHUB_SHA" \
             --rollback-on-failure --wait --timeout "$TIMEOUT"
+          echo "deployed_sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           helm history "$RELEASE" --namespace "$NAMESPACE" --max 3
