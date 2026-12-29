@@ -202,4 +202,34 @@ if [ "$(yq '.jobs.deploy.runs-on' "$wf")" = "$want_runs_on" ]; then echo "ok   r
 if [ "$(yq '.jobs.deploy.concurrency.group' "$wf")" = 'helm-deploy/${{ inputs.cluster }}/${{ inputs.namespace }}/${{ inputs.release }}' ]; then echo "ok   queue per cluster"; else echo "FAIL concurrency group without the cluster"; fail=1; fi
 if grep -qF 'audience=$CLUSTER' "$wf" && ! grep -q 'audience=integrosa-platform' "$wf"; then echo "ok   token audience from the selected cluster"; else echo "FAIL token audience is not the selected cluster's"; fail=1; fi
 if grep -qF '`b3net-prod`' docs/helm-deploy-workflow.md && grep -qF 'https://5.9.48.90:6443' docs/helm-deploy-workflow.md; then echo "ok   docs list the clusters"; else echo "FAIL docs do not list the clusters"; fail=1; fi
+# deployed_sha: what the release runs when the Deploy step ends. helm and gh are stubs: the history names the last
+# deploy, the comparison answers ORDER, and a call of helm upgrade is recorded.
+dep=$(yq -e '.jobs.deploy.steps[] | select(.name == "Deploy (never an older commit than the last deploy)") | .run' "$wf") || { echo "FAIL no Deploy step"; exit 1; }
+NEW=$(printf 'b%.0s' {1..40}); OLD=$(printf 'c%.0s' {1..40})
+deploy_step() { # deploy_step <name> <last deployed sha or ""> <order> <upgrade exit code> <expected exit> <expected output> <upgraded: yes|no>
+  local tmp rc out up
+  tmp=$(mktemp -d); mkdir "$tmp/bin"; touch "$tmp/set-args" "$tmp/out"
+  cat > "$tmp/bin/helm" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = upgrade ]; then touch "$STUB/upgraded"; exit "$UPGRADE_RC"; fi
+if [ -z "$LAST" ] && [ ! -e "$STUB/upgraded" ]; then echo "Error: release: not found" >&2; exit 1; fi
+printf '[{"revision":1,"status":"deployed","description":"deploy %s"}]' "$LAST"
+EOF
+  printf '#!/usr/bin/env bash\necho "$ORDER"\n' > "$tmp/bin/gh"
+  chmod +x "$tmp/bin/helm" "$tmp/bin/gh"
+  ( PATH="$tmp/bin:$PATH" STUB="$tmp" LAST="$2" ORDER="$3" UPGRADE_RC="$4" RUNNER_TEMP="$tmp" GITHUB_OUTPUT="$tmp/out" \
+      GITHUB_SHA="$NEW" GITHUB_REPOSITORY=x/y RELEASE=r NAMESPACE=n CHART_PATH=c TIMEOUT=5m bash -c "$dep" >/dev/null 2>&1 ); rc=$?
+  out=$(cat "$tmp/out"); up=no; [ ! -e "$tmp/upgraded" ] || up=yes
+  rm -rf "$tmp"
+  if [ "$rc" = "$5" ] && [ "$out" = "$6" ] && [ "$up" = "$7" ]; then echo "ok   $1"; else echo "FAIL $1 (exit $rc, output '$out', upgraded $up)"; fail=1; fi
+}
+deploy_step "first deploy" "" "" 0 0 "deployed_sha=$NEW" yes
+deploy_step "newer commit" "$OLD" ahead 0 0 "deployed_sha=$NEW" yes
+deploy_step "the same commit again" "$NEW" identical 0 0 "deployed_sha=$NEW" no
+deploy_step "older than the deployed commit" "$OLD" behind 0 0 "deployed_sha=$OLD" no
+deploy_step "diverged from the deployed commit" "$OLD" diverged 0 1 "" no
+deploy_step "failed upgrade" "$OLD" ahead 1 1 "" yes
+if [ "$(yq '.on.workflow_call.outputs.deployed_sha.value' "$wf")" = '${{ jobs.deploy.outputs.deployed_sha }}' ] \
+  && [ "$(yq '.jobs.deploy.outputs.deployed_sha' "$wf")" = '${{ steps.deploy.outputs.deployed_sha }}' ]; then
+  echo "ok   deployed_sha reaches the caller"; else echo "FAIL deployed_sha does not reach the caller"; fail=1; fi
 exit $fail
