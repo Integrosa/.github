@@ -27,7 +27,7 @@ run() { # run <expect 0|1> <name>; inputs in IMAGES IMAGE_REPOSITORY IMAGE_DIGES
   if [ -n "${PARENT_LINK:-}" ]; then mkdir -p "$tmp/real"; mv "$tmp/chart" "$tmp/real/chart"; ln -s real "$tmp/deploy"; fi
   ( cd "$tmp" && RUNNER_TEMP="$tmp" NAMESPACE="${NS:-b3net-staging}" RELEASE="${REL:-medusa}" CHART_PATH="${CP:-chart}" \
       IMAGES="${IMAGES:-}" IMAGE_REPOSITORY="${IMAGE_REPOSITORY:-}" IMAGE_DIGEST="${IMAGE_DIGEST:-}" TIMEOUT="${TIMEOUT:-5m}" \
-      VALUES_FILE="${VF:-}" APP_VERSION="${AV:-}" \
+      VALUES_FILE="${VF:-}" APP_VERSION="${AV:-}" RUNNER_LABEL="${RN-integrosa-ci}" \
       bash -c "$script" >/dev/null 2>"$tmp/stderr" ); rc=$?
   ERR=$(cat "$tmp/stderr" 2>/dev/null)
   if { [ "$1" = 0 ] && [ "$rc" = 0 ]; } || { [ "$1" = 1 ] && [ "$rc" != 0 ]; }; then echo "ok   $2"; else echo "FAIL $2 (exit $rc)"; fail=1; fi
@@ -184,11 +184,18 @@ IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=1.4.0 run 1 "app_version withou
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV='v1.4.0,image.digest=x' run 1 "app_version with a comma"
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=$'v1.4.0\n--set\nx=y' run 1 "app_version with a newline"
 IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D AV=v01.4.0 run 1 "app_version with a leading zero"
-# runs-on is an Actions expression, compared as text: the integrosa-ci group (not only its label) when CI_RUNNER
+# runner: a closed list of two labels.
+IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D RN=integrosa-ci-small run 0 "runner integrosa-ci-small"
+for r in '' integrosa-ci-vps integrosa-ci-small-2 ubuntu-latest $'integrosa-ci\n'; do
+  IMAGES='' IMAGE_REPOSITORY=$R IMAGE_DIGEST=$D RN=$r run 1 "runner '$r'"
+  if grep -qF "runner must be" <<<"$ERR"; then echo "ok   runner '$r': its own message"; else echo "FAIL runner '$r' message: $ERR"; fail=1; fi
+done
+if [ "$(yq '.on.workflow_call.inputs.runner.default' "$wf")" = integrosa-ci ]; then echo "ok   runner defaults to integrosa-ci"; else echo "FAIL runner default"; fail=1; fi
+# runs-on is an Actions expression, compared as text: the integrosa-ci group (not only a label of it) when CI_RUNNER
 # is exactly integrosa-ci, else ubuntu-latest. Both clusters accept tokens from the organisation's self-hosted
 # runners (integrosa_platform ADR 0063, b3net-bare-metal-iac ADR 0018).
 want_runs_on=$(cat <<'EOF'
-${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON('{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
+${{ vars.CI_RUNNER == 'integrosa-ci' && fromJSON(inputs.runner == 'integrosa-ci-small' && '{"group":"integrosa-ci","labels":["integrosa-ci-small"]}' || '{"group":"integrosa-ci","labels":["integrosa-ci"]}') || 'ubuntu-latest' }}
 EOF
 )
 if [ "$(yq '.jobs.deploy.runs-on' "$wf")" = "$want_runs_on" ]; then echo "ok   runs-on: the integrosa-ci group or ubuntu-latest"; else echo "FAIL runs-on is not the integrosa-ci group or ubuntu-latest"; fail=1; fi
